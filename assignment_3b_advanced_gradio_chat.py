@@ -1,0 +1,113 @@
+from __future__ import annotations
+
+import os
+from typing import Any
+
+import gradio as gr
+from openai import OpenAI
+
+from assignment_2_multimodal_messages import build_multimodal_messages
+
+
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+DEFAULT_MODEL = "openai/gpt-4o-mini"
+MODEL_CHOICES = [
+    "openai/gpt-4o-mini",
+    "google/gemini-2.0-flash-001",
+    "anthropic/claude-3.5-haiku",
+]
+APP_TITLE = "Advanced Multimodal Chat"
+MEMORY_MAX_ENTRIES = 10
+SESSION_MEMORY: list[str] = []
+
+
+def add_to_session_memory(
+    current_message: dict[str, Any], assistant_response: str
+) -> None:
+    """Keep a small rolling memory of the conversation."""
+    user_text = (current_message.get("text") or "").strip()
+    if user_text:
+        SESSION_MEMORY.append(f"User: {user_text}")
+    elif current_message.get("files"):
+        SESSION_MEMORY.append("User: sent an image and asked a question.")
+
+    assistant_text = assistant_response.strip()
+    if assistant_text:
+        SESSION_MEMORY.append(f"Assistant: {assistant_text}")
+
+    if len(SESSION_MEMORY) > MEMORY_MAX_ENTRIES:
+        del SESSION_MEMORY[: len(SESSION_MEMORY) - MEMORY_MAX_ENTRIES]
+
+
+def stream_advanced_chat(
+    message: dict[str, Any],
+    history: list[dict[str, Any]],
+    api_key: str,
+    model: str,
+    temperature: float,
+    max_tokens: int,
+):
+    """Stream a configurable multimodal response into Gradio."""
+    api_key = (api_key or os.getenv("OPENROUTER_API_KEY") or "").strip()
+    if not api_key:
+        yield "Add your OpenRouter API key first."
+        return
+
+    client = OpenAI(base_url=OPENROUTER_BASE_URL, api_key=api_key)
+
+    # TODO 1: call client.chat.completions.create with:
+    # model=(model or DEFAULT_MODEL).strip()
+    # messages=build_multimodal_messages(history, message)
+    # temperature=temperature
+    # max_tokens=max_tokens
+    # stream=True
+    # extra_body={"provider": {"data_collection": "deny"}}
+    response = client.chat.completions.create(
+        model=(model or DEFAULT_MODEL).strip(),
+        messages=build_multimodal_messages(history, message, memory=SESSION_MEMORY),
+        temperature=temperature,
+        max_tokens=max_tokens,
+        stream=True,
+        extra_body={"provider": {"data_collection": "deny"}},
+    )
+
+    answer = ""
+    for chunk in response:
+        delta = chunk.choices[0].delta.content
+        if delta:
+            # TODO 2: add delta to answer and yield the growing answer.
+            answer += delta
+            yield answer
+
+    if answer:
+        add_to_session_memory(message, answer)
+
+
+def build_demo() -> gr.ChatInterface:
+    """Create the advanced Gradio app with configurable controls."""
+    api_key_input = gr.Textbox(label="OpenRouter API Key", type="password")
+
+    # TODO 3: create a gr.Dropdown for model selection using MODEL_CHOICES.
+    model_input = gr.Dropdown(label="Model", choices=MODEL_CHOICES, value=DEFAULT_MODEL)
+
+    # TODO 4: create a gr.Slider for temperature from 0 to 1.5.
+    temperature_input = gr.Slider(label="Temperature", minimum=0.0, maximum=1.5, step=0.1, value=0.0)
+
+    # TODO 5: create a gr.Slider for max tokens from 64 to 2048.
+    max_tokens_input = gr.Slider(label="Max tokens", minimum=64, maximum=2048, step=1, value=512)
+
+    # TODO 6: return gr.ChatInterface with multimodal=True and all four inputs.
+    return gr.ChatInterface(
+        fn=stream_advanced_chat,
+        multimodal=True,
+        title=APP_TITLE,
+        textbox=gr.MultimodalTextbox(file_types=["image"]),
+        additional_inputs=[api_key_input, model_input, temperature_input, max_tokens_input],
+    )
+
+
+demo = build_demo()
+
+
+if __name__ == "__main__":
+    demo.launch()
